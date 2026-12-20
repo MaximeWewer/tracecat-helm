@@ -16,7 +16,9 @@ through Tracecat's own services (no REST API, no user token needed):
 - agent: BOOTSTRAP_AGENT_FILE lists the organization's custom LLM providers
   (OpenAI-compatible endpoints, matched by display name) and, optionally, the
   default model. Providers are created or updated in place, their models are
-  discovered from the endpoint, and nothing is ever deleted.
+  discovered from the endpoint, and nothing is ever deleted. It also lists
+  workspace skills (file trees under BOOTSTRAP_SKILLS_DIR, published when their
+  content changes) and agent presets (matched by slug, created or updated).
 
 Idempotent: a re-run with the same inputs changes nothing but the workflow
 definition version. Exits non-zero on any failure so the Job retries.
@@ -25,6 +27,8 @@ definition version. Exits non-zero on any failure so the Job retries.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import sys
@@ -40,11 +44,27 @@ from tracecat.agent.provider.schemas import (
     AgentCustomProviderUpdate,
 )
 from tracecat.agent.provider.service import AgentCustomProviderService
+from tracecat.agent.preset.schemas import (
+    AgentPresetCreate,
+    AgentPresetSkillBindingBase,
+    AgentPresetUpdate,
+)
+from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.service import AgentManagementService
+from tracecat.agent.skill.library.service import SkillLibraryService
+from tracecat.agent.skill.schemas import SkillUpload, SkillUploadFile
+from tracecat.agent.skill.service import SkillService
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
-from tracecat.db.models import AgentCatalog, AgentCustomProvider, Workflow, Workspace
+from tracecat.db.models import (
+    AgentCatalog,
+    AgentCustomProvider,
+    SkillBlob,
+    SkillVersionFile,
+    Workflow,
+    Workspace,
+)
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers.workflow import WorkflowUUID
@@ -61,6 +81,9 @@ WORKSPACE_NAME = os.environ.get("BOOTSTRAP_WORKSPACE", "Default Workspace")
 WORKFLOWS_DIR = Path(os.environ.get("BOOTSTRAP_WORKFLOWS_DIR", "/bootstrap/workflows"))
 SECRETS_FILE = Path(os.environ.get("BOOTSTRAP_SECRETS_FILE", "/bootstrap/config/secrets.json"))
 AGENT_FILE = Path(os.environ.get("BOOTSTRAP_AGENT_FILE", "/bootstrap/config/agent.json"))
+SKILLS_DIR = Path(os.environ.get("BOOTSTRAP_SKILLS_DIR", "/bootstrap/skills"))
+# A ConfigMap key cannot hold "/": "<skill>__<path with __ for />".
+SKILL_KEY_SEP = "__"
 WAIT_SECONDS = int(os.environ.get("BOOTSTRAP_WAIT_SECONDS", "600"))
 SCHEDULE_FIELDS = ("cron", "every", "offset", "start_at", "end_at", "timeout", "status", "inputs")
 
@@ -94,6 +117,22 @@ def load_agent_spec() -> dict[str, Any]:
     if not AGENT_FILE.is_file():
         return {}
     return json.loads(AGENT_FILE.read_text())
+
+
+def load_skill_trees() -> dict[str, dict[str, bytes]]:
+    """Skill name -> {path in the skill: content}, from the flat files of SKILLS_DIR."""
+    trees: dict[str, dict[str, bytes]] = {}
+    if not SKILLS_DIR.is_dir():
+        return trees
+    for path in sorted(SKILLS_DIR.iterdir()):
+        if path.name.startswith("..") or not path.is_file() or SKILL_KEY_SEP not in path.name:
+            continue
+        name, _, rest = path.name.partition(SKILL_KEY_SEP)
+        trees.setdefault(name, {})[rest.replace(SKILL_KEY_SEP, "/")] = path.read_bytes()
+    for name, files in trees.items():
+        if "SKILL.md" not in files:
+            raise ValueError(f"skill {name}: no SKILL.md")
+    return trees
 
 
 async def resolve_role() -> Role:
@@ -381,6 +420,118 @@ async def reconcile_agent(role: Role, spec: dict[str, Any]) -> None:
         log(f"agent default model: {default['model']} ({default['provider']})")
 
 
+async def reconcile_skills(role: Role, trees: dict[str, dict[str, bytes]]) -> dict[str, Any]:
+    """Workspace skills: created, or republished when a file differs. Returns name -> id."""
+    ids: dict[str, Any] = {}
+    for name, files in trees.items():
+        wanted = {path: hashlib.sha256(content).hexdigest() for path, content in files.items()}
+        upload = SkillUpload(
+            name=name,
+            files=[
+                SkillUploadFile(path=path, content_base64=base64.b64encode(content).decode())
+                for path, content in sorted(files.items())
+            ],
+        )
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await set_rls_context_from_role(session, role)
+            service = SkillService(session=session, role=role)
+            skill = await service.get_skill_by_identifier(name)
+            if skill is None:
+                skill_id = (await service.upload_skill(upload)).id
+                await service.publish_skill(skill_id)
+                log(f"skill {name} created ({len(files)} file(s))")
+            else:
+                skill_id = skill.id
+                current: dict[str, str] = {}
+                if skill.current_version_id is not None:
+                    rows = await session.execute(
+                        select(SkillVersionFile.path, SkillBlob.sha256)
+                        .join(SkillBlob, SkillBlob.id == SkillVersionFile.blob_id)
+                        .where(SkillVersionFile.skill_version_id == skill.current_version_id)
+                    )
+                    current = {path: sha for path, sha in rows.all()}
+                if current == wanted:
+                    log(f"skill {name} unchanged")
+                else:
+                    await service.replace_skill_draft(skill_id=skill_id, params=upload)
+                    await service.publish_skill(skill_id)
+                    log(f"skill {name} published ({len(files)} file(s))")
+        ids[name] = skill_id
+    return ids
+
+
+async def reconcile_presets(
+    role: Role, presets: list[dict[str, Any]], skill_ids: dict[str, Any]
+) -> None:
+    """Agent presets of the workspace, matched by slug."""
+    for p in presets:
+        slug = p["slug"]
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await set_rls_context_from_role(session, role)
+            fields: dict[str, Any] = {
+                "name": p["name"],
+                "description": p.get("description"),
+                "instructions": p.get("instructions"),
+                "use_in_chat": bool(p.get("useInChat", True)),
+                "actions": p.get("actions") or [],
+                "tool_approvals": p.get("toolApprovals") or {},
+                "library_skills": p.get("librarySkills") or [],
+                "enable_thinking": bool(p.get("enableThinking", True)),
+                "enable_internet_access": bool(p.get("enableInternetAccess", False)),
+            }
+            model = p.get("model") or {}
+            if model.get("customProvider"):
+                catalog = (
+                    await session.execute(
+                        select(AgentCatalog)
+                        .join(
+                            AgentCustomProvider,
+                            AgentCustomProvider.id == AgentCatalog.custom_provider_id,
+                        )
+                        .where(
+                            AgentCustomProvider.organization_id == role.organization_id,
+                            AgentCustomProvider.display_name == model["customProvider"],
+                            AgentCatalog.model_name == model["name"],
+                        )
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if catalog is None:
+                    raise RuntimeError(
+                        f"agent preset {slug}: model {model['name']!r} is not served by "
+                        f"{model['customProvider']!r}"
+                    )
+                fields.update(
+                    catalog_id=catalog.id,
+                    model_name=catalog.model_name,
+                    model_provider=catalog.model_provider,
+                )
+            else:
+                fields.update(model_name=model["name"], model_provider=model["provider"])
+            if "skills" in p:
+                bindings = []
+                for name in p["skills"] or []:
+                    skill_id = skill_ids.get(name)
+                    if skill_id is None:
+                        found = await SkillService(session=session, role=role).get_skill_by_identifier(name)
+                        if found is None:
+                            raise RuntimeError(f"agent preset {slug}: skill {name!r} not found")
+                        skill_id = found.id
+                    bindings.append(AgentPresetSkillBindingBase(skill_id=skill_id))
+                fields["skills"] = bindings
+            if fields["library_skills"]:
+                # Idempotent: a preset can only bind installed library skills.
+                await SkillLibraryService(session, role=role).batch_install(fields["library_skills"])
+            service = AgentPresetService(session, role=role)
+            existing = await service.get_preset_by_slug(slug)
+            if existing is None:
+                await service.create_preset(AgentPresetCreate(slug=slug, **fields))
+                log(f"agent preset {slug} created")
+            else:
+                await service.update_preset(existing, AgentPresetUpdate(**fields))
+                log(f"agent preset {slug} updated")
+
+
 async def main() -> int:
     docs = load_workflow_docs()
     specs = load_secret_specs()
@@ -398,6 +549,12 @@ async def main() -> int:
     # Last: an unreachable LLM endpoint must not keep workflows from being imported.
     if agent:
         await reconcile_agent(role, agent)
+    trees = load_skill_trees()
+    presets = agent.get("presets") or []
+    if trees or presets:
+        log(f"{len(trees)} skill(s), {len(presets)} agent preset(s) declared")
+        skill_ids = await reconcile_skills(role, trees)
+        await reconcile_presets(role, presets, skill_ids)
     log("done")
     return 0
 

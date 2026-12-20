@@ -16,6 +16,23 @@ data:
     {{- .Files.Get "files/bootstrap.py" | nindent 4 }}
   secrets.json: {{ include "tracecat.bootstrap.secretsSpec" . | quote }}
   agent.json: {{ include "tracecat.bootstrap.agentSpec" . | quote }}
+{{- if and .Values.bootstrap.agent.skills (not .Values.bootstrap.agent.skillsConfigMap) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tracecat.fullname" . }}-bootstrap-skills
+  labels:
+    {{- include "tracecat.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bootstrap
+data:
+  {{- range $skill, $files := .Values.bootstrap.agent.skills }}
+  {{- range $path, $content := $files }}
+  {{ printf "%s__%s" $skill ($path | replace "/" "__") }}: |
+    {{- $content | nindent 4 }}
+  {{- end }}
+  {{- end }}
+{{- end }}
 {{- if not .Values.bootstrap.existingConfigMap }}
 ---
 apiVersion: v1

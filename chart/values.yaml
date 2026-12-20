@@ -1131,9 +1131,37 @@ bootstrap:
   #         passthrough: false
   #         discoverModels: true
   #     defaultModel: {provider: internal-llm, model: my-model}
+  #     # Workspace skills (SKILL.md format), published when a file changes and
+  #     # never deleted. Inline: name -> {path: content}. Or skillsConfigMap: an
+  #     # existing ConfigMap with one key per file, "<skill>__<path>" where "/"
+  #     # in the path is written "__" (bump `revision` after editing it).
+  #     skills:
+  #       soc-triage:
+  #         SKILL.md: |
+  #           ---
+  #           name: soc-triage
+  #           description: When to use this skill.
+  #           ---
+  #           ...
+  #     # Agent presets, matched by slug, created or updated, never deleted.
+  #     presets:
+  #       - slug: soc-analyst
+  #         name: SOC analyst
+  #         model: {customProvider: internal-llm, name: my-model}  # or {provider, name}
+  #         instructions: ...
+  #         skills: [soc-triage]            # workspace skills, by name
+  #         librarySkills: [secops-triage]  # built-in library, installed on the fly
+  #         actions: [core.cases.get_case, core.cases.create_comment]
+  #         toolApprovals: {core.cases.create_comment: true}  # ask a human first
+  # Scope: providers and the default model belong to the organization (every
+  # workspace sees them); skills and presets are created in `bootstrap.workspace`
+  # only, like workflows and secrets.
   agent:
     customProviders: []
     defaultModel: {}
+    skills: {}
+    skillsConfigMap: ""
+    presets: []
   # Seconds the script waits for the database/workspace before failing.
   waitSeconds: 600
   backoffLimit: 6

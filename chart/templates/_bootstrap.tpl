@@ -57,6 +57,7 @@ env var TC_BOOTSTRAP_P<i>_KEY, the spec only carries its name.
 {{- end }}
 {{- $out := dict "customProviders" $providers }}
 {{- with .Values.bootstrap.agent.defaultModel }}{{- if .model }}{{ $_ := set $out "defaultModel" (dict "provider" .provider "model" .model) }}{{ end }}{{- end }}
+{{- with .Values.bootstrap.agent.presets }}{{ $_ := set $out "presets" . }}{{ end }}
 {{- toJson $out }}
 {{- end -}}
 
