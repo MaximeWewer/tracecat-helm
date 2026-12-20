@@ -17,11 +17,13 @@ chart: bump bootstrap.revision (any string) to force a re-run after editing it.
 */}}
 {{- $b := .Values.bootstrap }}
 {{- $workflowsCm := $b.existingConfigMap | default (printf "%s-bootstrap-workflows" (include "tracecat.fullname" .)) }}
-{{- $hash := printf "%s\n%s\n%s\n%s\n%s\n%s\n%s"
+{{- $hash := printf "%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s"
       (include "tracecat.backendImage" .)
       (include "tracecat.env.api" .)
       (include "tracecat.bootstrap.secretsEnv" .)
       (include "tracecat.bootstrap.secretsSpec" .)
+      (include "tracecat.bootstrap.agentEnv" .)
+      (include "tracecat.bootstrap.agentSpec" .)
       (.Files.Get "files/bootstrap.py")
       (toYaml $b.workflows)
       (toYaml (dict
@@ -81,6 +83,9 @@ spec:
             - name: BOOTSTRAP_SECRETS_FILE
               value: /bootstrap/config/secrets.json
             {{- include "tracecat.bootstrap.secretsEnv" . | nindent 12 }}
+            - name: BOOTSTRAP_AGENT_FILE
+              value: /bootstrap/config/agent.json
+            {{- include "tracecat.bootstrap.agentEnv" . | nindent 12 }}
           {{- include "tracecat.extraEnvFrom" . | nindent 10 }}
           resources:
             {{- toYaml $b.resources | nindent 12 }}

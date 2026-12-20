@@ -13,6 +13,10 @@ through Tracecat's own services (no REST API, no user token needed):
 - secrets: BOOTSTRAP_SECRETS_FILE lists workspace secrets; each key names the
   env var holding its value (injected from values or Kubernetes Secrets).
   Secrets are created or updated in place, never deleted.
+- agent: BOOTSTRAP_AGENT_FILE lists the organization's custom LLM providers
+  (OpenAI-compatible endpoints, matched by display name) and, optionally, the
+  default model. Providers are created or updated in place, their models are
+  discovered from the endpoint, and nothing is ever deleted.
 
 Idempotent: a re-run with the same inputs changes nothing but the workflow
 definition version. Exits non-zero on any failure so the Job retries.
@@ -31,10 +35,16 @@ from typing import Any
 import yaml
 from sqlalchemy import select
 
+from tracecat.agent.provider.schemas import (
+    AgentCustomProviderCreate,
+    AgentCustomProviderUpdate,
+)
+from tracecat.agent.provider.service import AgentCustomProviderService
+from tracecat.agent.service import AgentManagementService
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
-from tracecat.db.models import Workflow, Workspace
+from tracecat.db.models import AgentCatalog, AgentCustomProvider, Workflow, Workspace
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers.workflow import WorkflowUUID
@@ -50,6 +60,7 @@ from tracecat.workflow.store.schemas import RemoteWorkflowDefinition
 WORKSPACE_NAME = os.environ.get("BOOTSTRAP_WORKSPACE", "Default Workspace")
 WORKFLOWS_DIR = Path(os.environ.get("BOOTSTRAP_WORKFLOWS_DIR", "/bootstrap/workflows"))
 SECRETS_FILE = Path(os.environ.get("BOOTSTRAP_SECRETS_FILE", "/bootstrap/config/secrets.json"))
+AGENT_FILE = Path(os.environ.get("BOOTSTRAP_AGENT_FILE", "/bootstrap/config/agent.json"))
 WAIT_SECONDS = int(os.environ.get("BOOTSTRAP_WAIT_SECONDS", "600"))
 SCHEDULE_FIELDS = ("cron", "every", "offset", "start_at", "end_at", "timeout", "status", "inputs")
 
@@ -77,6 +88,12 @@ def load_secret_specs() -> list[dict[str, Any]]:
     if not SECRETS_FILE.is_file():
         return []
     return json.loads(SECRETS_FILE.read_text())
+
+
+def load_agent_spec() -> dict[str, Any]:
+    if not AGENT_FILE.is_file():
+        return {}
+    return json.loads(AGENT_FILE.read_text())
 
 
 async def resolve_role() -> Role:
@@ -285,16 +302,102 @@ async def reconcile_secrets(role: Role, specs: list[dict[str, Any]]) -> None:
             log(f"secret {name} ({environment}) updated")
 
 
+async def reconcile_agent(role: Role, spec: dict[str, Any]) -> None:
+    """Custom LLM providers of the organization, then its default model."""
+    # Organization-level objects: the role must not be scoped to a workspace.
+    org_role = role.model_copy(update={"workspace_id": None})
+    provider_ids: dict[str, Any] = {}
+    for p in spec.get("customProviders") or []:
+        name = p["name"]
+        api_key = None
+        if p.get("apiKeyEnv"):
+            api_key = os.environ.get(p["apiKeyEnv"])
+            if api_key is None:
+                raise RuntimeError(f"agent provider {name}: env {p['apiKeyEnv']} is unset")
+        fields = {
+            "display_name": name,
+            "base_url": p["baseUrl"],
+            "passthrough": bool(p.get("passthrough", False)),
+            "api_key_header": p.get("apiKeyHeader") or None,
+            "api_key": api_key,
+        }
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await set_rls_context_from_role(session, org_role)
+            service = AgentCustomProviderService(session=session, role=org_role)
+            existing = (
+                await session.execute(
+                    select(AgentCustomProvider)
+                    .where(
+                        AgentCustomProvider.organization_id == org_role.organization_id,
+                        AgentCustomProvider.display_name == name,
+                    )
+                    .order_by(AgentCustomProvider.created_at)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                provider_id = (
+                    await service.create_provider(AgentCustomProviderCreate(**fields))
+                ).id
+                log(f"agent provider {name} created")
+            else:
+                provider_id = existing.id
+                await service.update_provider(provider_id, AgentCustomProviderUpdate(**fields))
+                log(f"agent provider {name} updated")
+            if p.get("discoverModels", True):
+                await service.refresh_provider_catalog(provider_id)
+            models = (
+                await session.execute(
+                    select(AgentCatalog.model_name).where(
+                        AgentCatalog.custom_provider_id == provider_id
+                    )
+                )
+            ).scalars().all()
+            log(f"agent provider {name}: models {sorted(models)}")
+        provider_ids[name] = provider_id
+
+    default = spec.get("defaultModel") or {}
+    if default.get("model"):
+        provider_id = provider_ids.get(default.get("provider"))
+        if provider_id is None:
+            raise RuntimeError(
+                f"agent default model: provider {default.get('provider')!r} is not declared in customProviders"
+            )
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await set_rls_context_from_role(session, org_role)
+            catalog_id = (
+                await session.execute(
+                    select(AgentCatalog.id).where(
+                        AgentCatalog.custom_provider_id == provider_id,
+                        AgentCatalog.model_name == default["model"],
+                    )
+                )
+            ).scalar_one_or_none()
+            if catalog_id is None:
+                raise RuntimeError(
+                    f"agent default model: {default['model']!r} is not served by {default['provider']!r}"
+                )
+            await AgentManagementService(session, role=org_role).set_default_model(catalog_id)
+        log(f"agent default model: {default['model']} ({default['provider']})")
+
+
 async def main() -> int:
     docs = load_workflow_docs()
     specs = load_secret_specs()
-    log(f"{len(docs)} workflow(s), {len(specs)} secret(s) declared")
+    agent = load_agent_spec()
+    log(
+        f"{len(docs)} workflow(s), {len(specs)} secret(s), "
+        f"{len(agent.get('customProviders') or [])} agent provider(s) declared"
+    )
     role = await resolve_role()
     ctx_role.set(role)
     # Secrets first: workflows may reference them, and they never fail validation.
     await reconcile_secrets(role, specs)
     if docs:
         await import_workflows(role, docs)
+    # Last: an unreachable LLM endpoint must not keep workflows from being imported.
+    if agent:
+        await reconcile_agent(role, agent)
     log("done")
     return 0
 

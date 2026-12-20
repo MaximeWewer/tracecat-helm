@@ -41,3 +41,40 @@ carries the env var names, never the values.
 {{- end }}
 {{- end }}
 {{- end -}}
+
+{{/*
+Custom LLM providers of the agents: the API key of provider <i> travels in the
+env var TC_BOOTSTRAP_P<i>_KEY, the spec only carries its name.
+*/}}
+{{- define "tracecat.bootstrap.agentSpec" -}}
+{{- $providers := list }}
+{{- range $i, $p := .Values.bootstrap.agent.customProviders }}
+{{- $spec := dict "name" (required (printf "bootstrap.agent.customProviders[%d].name" $i) $p.name) "baseUrl" (required (printf "bootstrap.agent.customProviders[%d].baseUrl" $i) $p.baseUrl) "passthrough" ($p.passthrough | default false) }}
+{{- with $p.apiKeyHeader }}{{ $_ := set $spec "apiKeyHeader" . }}{{ end }}
+{{- if hasKey $p "discoverModels" }}{{ $_ := set $spec "discoverModels" $p.discoverModels }}{{ end }}
+{{- if $p.apiKey }}{{ $_ := set $spec "apiKeyEnv" (printf "TC_BOOTSTRAP_P%d_KEY" $i) }}{{ end }}
+{{- $providers = append $providers $spec }}
+{{- end }}
+{{- $out := dict "customProviders" $providers }}
+{{- with .Values.bootstrap.agent.defaultModel }}{{- if .model }}{{ $_ := set $out "defaultModel" (dict "provider" .provider "model" .model) }}{{ end }}{{- end }}
+{{- toJson $out }}
+{{- end -}}
+
+{{- define "tracecat.bootstrap.agentEnv" -}}
+{{- range $i, $p := .Values.bootstrap.agent.customProviders }}
+{{- with $p.apiKey }}
+{{- if eq (hasKey . "value") (hasKey . "secretKeyRef") }}
+{{- fail (printf "bootstrap.agent.customProviders[%d] (%s) apiKey: set exactly one of value, secretKeyRef" $i $p.name) }}
+{{- end }}
+- name: {{ printf "TC_BOOTSTRAP_P%d_KEY" $i }}
+  {{- if hasKey . "secretKeyRef" }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ required (printf "bootstrap.agent.customProviders[%d].apiKey.secretKeyRef.name" $i) .secretKeyRef.name }}
+      key: {{ required (printf "bootstrap.agent.customProviders[%d].apiKey.secretKeyRef.key" $i) .secretKeyRef.key }}
+  {{- else }}
+  value: {{ .value | toString | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}

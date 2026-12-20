@@ -124,6 +124,7 @@ The old keys are rejected with a migration message rather than silently ignored.
 
 - **Workflows** use the Git sync format, keyed by id (`wf_...`). The id is kept, so a workflow exported from another instance keeps its id (and its references in other workflows). Two extensions: `status` (`online`/`offline`, the workflow toggle) and `schedules[].inputs` (schedule trigger inputs). Workflows are overwritten on each run; ones absent from values are never deleted. `schedules` absent = keep the existing ones, `[]` = remove them.
 - **Secrets** are workspace secrets, created or updated in place, never deleted. Each key takes a literal `value` (rendered into the Job spec, so non-sensitive only) or a `secretKeyRef`.
+- **Agent providers** (`bootstrap.agent`) are the organization's custom LLM providers (OpenAI-compatible endpoints: vLLM, Ollama, a LiteLLM gateway) and its default model. Providers are matched by `name`, created or updated in place, never deleted; their models are discovered from `<baseUrl>/models`. Tracecat refuses outbound calls to private addresses: list an in-cluster or RFC1918 endpoint in `TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS` (`extraEnv`).
 
 ```yaml
 bootstrap:
@@ -146,6 +147,13 @@ bootstrap:
       keys:
         - {key: URL, value: "https://indexer:9200"}
         - {key: PASSWORD, secretKeyRef: {name: tracecat-bootstrap, key: opensearch-password}}
+  agent:
+    customProviders:
+      - name: internal-llm
+        baseUrl: http://llm-gateway.llm.svc:8080/v1
+        apiKey:
+          secretKeyRef: {name: tracecat-bootstrap, key: llm-api-key}
+    defaultModel: {provider: internal-llm, model: my-model}
 ```
 
 A workflow export (YAML) maps to a document by keeping its `definition` and adding `id`, `status`, `webhook` and `schedules`. Its `layout` (node positions) is not imported: the canvas is laid out again.

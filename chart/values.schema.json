@@ -315,6 +315,51 @@
             }
           }
         },
+        "agent": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "customProviders": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "baseUrl"],
+                "properties": {
+                  "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "baseUrl": { "type": "string", "pattern": "^https?://" },
+                  "apiKeyHeader": { "type": "string" },
+                  "passthrough": { "type": "boolean" },
+                  "discoverModels": { "type": "boolean" },
+                  "apiKey": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": { "type": "string" },
+                      "secretKeyRef": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["name", "key"],
+                        "properties": {
+                          "name": { "type": "string" },
+                          "key": { "type": "string" }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "defaultModel": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "provider": { "type": "string" },
+                "model": { "type": "string" }
+              }
+            }
+          }
+        },
         "waitSeconds": { "type": "integer", "minimum": 0 },
         "backoffLimit": { "type": "integer", "minimum": 0 },
         "ttlSecondsAfterFinished": { "type": "integer", "minimum": 0 },

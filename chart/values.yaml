@@ -1115,6 +1115,25 @@ bootstrap:
   #         - key: PASSWORD
   #           secretKeyRef: {name: tracecat-bootstrap, key: opensearch-password}
   secrets: []
+  # Agents: custom LLM providers of the organization (OpenAI-compatible
+  # endpoints such as vLLM, Ollama or a LiteLLM gateway) and its default model.
+  # Providers are matched by `name`, created or updated in place, never deleted,
+  # and their models are discovered from `<baseUrl>/models`. Tracecat refuses
+  # outbound calls to private addresses: an in-cluster or RFC1918 endpoint must
+  # be listed in TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS (extraEnv).
+  #   agent:
+  #     customProviders:
+  #       - name: internal-llm
+  #         baseUrl: http://llm-gateway.llm.svc:8080/v1
+  #         apiKey:                       # optional; a literal `value` or:
+  #           secretKeyRef: {name: tracecat-bootstrap, key: llm-api-key}
+  #         apiKeyHeader: ""              # optional, default Authorization: Bearer
+  #         passthrough: false
+  #         discoverModels: true
+  #     defaultModel: {provider: internal-llm, model: my-model}
+  agent:
+    customProviders: []
+    defaultModel: {}
   # Seconds the script waits for the database/workspace before failing.
   waitSeconds: 600
   backoffLimit: 6

@@ -15,6 +15,7 @@ data:
   bootstrap.py: |
     {{- .Files.Get "files/bootstrap.py" | nindent 4 }}
   secrets.json: {{ include "tracecat.bootstrap.secretsSpec" . | quote }}
+  agent.json: {{ include "tracecat.bootstrap.agentSpec" . | quote }}
 {{- if not .Values.bootstrap.existingConfigMap }}
 ---
 apiVersion: v1
