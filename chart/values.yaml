@@ -1131,6 +1131,10 @@ bootstrap:
   #         passthrough: false
   #         discoverModels: true
   #     defaultModel: {provider: internal-llm, model: my-model}
+  #     # Models offered in the bootstrap workspace (subset of the organization's).
+  #     # Unset: left alone; []: every organization model.
+  #     workspaceModels:
+  #       - {provider: internal-llm, model: my-model}
   #     # Workspace skills (SKILL.md format), published when a file changes and
   #     # never deleted. Inline: name -> {path: content}. Or skillsConfigMap: an
   #     # existing ConfigMap with one key per file, "<skill>__<path>" where "/"

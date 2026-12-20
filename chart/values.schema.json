@@ -555,6 +555,19 @@
                 "additionalProperties": { "type": "string" }
               }
             },
+            "workspaceModels": {
+              "type": ["array", "null"],
+              "description": "Models offered in the bootstrap workspace; unset leaves it alone, [] inherits every organization model.",
+              "items": {
+                "type": "object",
+                "required": ["provider", "model"],
+                "additionalProperties": false,
+                "properties": {
+                  "provider": { "type": "string" },
+                  "model": { "type": "string" }
+                }
+              }
+            },
             "skillsConfigMap": { "type": "string" },
             "presets": {
               "type": "array",

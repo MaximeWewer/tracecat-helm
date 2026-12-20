@@ -369,7 +369,7 @@ async def reconcile_secrets(role: Role, specs: list[dict[str, Any]]) -> None:
 
 
 async def reconcile_agent(role: Role, spec: dict[str, Any]) -> None:
-    """Custom LLM providers of the organization, then its default model."""
+    """Custom LLM providers of the organization, its default model, then the workspace model subset."""
     # Organization-level objects: the role must not be scoped to a workspace.
     org_role = role.model_copy(update={"workspace_id": None})
     provider_ids: dict[str, Any] = {}
@@ -445,6 +445,40 @@ async def reconcile_agent(role: Role, spec: dict[str, Any]) -> None:
                 )
             await AgentManagementService(session, role=org_role).set_default_model(catalog_id)
         log(f"agent default model: {default['model']} ({default['provider']})")
+
+    # Models offered in the bootstrap workspace: absent leaves it alone, [] inherits every org model.
+    if spec.get("workspaceModels") is not None:
+        from tracecat.agent.access.schemas import WorkspaceAgentModelAccessUpdate
+        from tracecat.agent.access.service import AgentModelAccessService
+
+        wanted = spec["workspaceModels"]
+        catalog_ids = []
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await set_rls_context_from_role(session, org_role)
+            for m in wanted:
+                provider_id = provider_ids.get(m.get("provider"))
+                if provider_id is None:
+                    raise RuntimeError(
+                        f"workspace models: provider {m.get('provider')!r} is not declared in customProviders"
+                    )
+                catalog_id = (
+                    await session.execute(
+                        select(AgentCatalog.id).where(
+                            AgentCatalog.custom_provider_id == provider_id,
+                            AgentCatalog.model_name == m["model"],
+                        )
+                    )
+                ).scalar_one_or_none()
+                if catalog_id is None:
+                    raise RuntimeError(f"workspace models: {m['model']!r} is not served by {m['provider']!r}")
+                catalog_ids.append(catalog_id)
+            service = AgentModelAccessService(session, role=org_role)
+            await service.set_workspace_model_access(
+                role.workspace_id,
+                WorkspaceAgentModelAccessUpdate(inherit_all=not catalog_ids, catalog_ids=catalog_ids),
+            )
+        names = ", ".join(m["model"] for m in wanted) or "every organization model"
+        log(f"agent workspace models: {names}")
 
 
 async def reconcile_variables(role: Role, variables: list[dict[str, Any]]) -> None:
