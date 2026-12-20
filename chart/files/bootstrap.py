@@ -595,6 +595,18 @@ async def reconcile_registry(role: Role, registry: dict[str, Any]) -> None:
                 current = await secrets.get_registry_ssh_key_secret()
             except TracecatNotFoundError:
                 current = None
+            def plain(v: Any) -> str:
+                return v.get_secret_value() if hasattr(v, "get_secret_value") else str(v)
+
+            # SSH key secrets are write-once: keep an identical key, replace a different one.
+            if current is not None:
+                stored = secrets.decrypt_keys(current.encrypted_keys)
+                if [plain(k.value) for k in stored if k.key == "PRIVATE_KEY"] == [plain(key.value)]:
+                    log("registry SSH key unchanged")
+                else:
+                    await secrets.delete_org_secret(current)
+                    current = None
+                    log("registry SSH key replaced")
             if current is None:
                 await secrets.create_org_secret(
                     SecretCreate(
@@ -604,9 +616,6 @@ async def reconcile_registry(role: Role, registry: dict[str, Any]) -> None:
                     )
                 )
                 log("registry SSH key created")
-            else:
-                await secrets.update_org_secret(current, SecretUpdate(keys=[key]))
-                log("registry SSH key updated")
         repos = RegistryReposService(session, role=org_role)
         repository = await repos.get_repository(origin)
         if repository is None:
