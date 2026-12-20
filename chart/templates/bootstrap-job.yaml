@@ -18,13 +18,15 @@ chart: bump bootstrap.revision (any string) to force a re-run after editing it.
 {{- $b := .Values.bootstrap }}
 {{- $workflowsCm := $b.existingConfigMap | default (printf "%s-bootstrap-workflows" (include "tracecat.fullname" .)) }}
 {{- $skillsCm := $b.agent.skillsConfigMap | default (ternary (printf "%s-bootstrap-skills" (include "tracecat.fullname" .)) "" (not (empty $b.agent.skills))) }}
-{{- $hash := printf "%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s"
+{{- $hash := printf "%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s"
       (include "tracecat.backendImage" .)
       (include "tracecat.env.api" .)
       (include "tracecat.bootstrap.secretsEnv" .)
       (include "tracecat.bootstrap.secretsSpec" .)
       (include "tracecat.bootstrap.agentEnv" .)
       (include "tracecat.bootstrap.agentSpec" .)
+      (include "tracecat.bootstrap.settingsEnv" .)
+      (include "tracecat.bootstrap.settingsSpec" .)
       (.Files.Get "files/bootstrap.py")
       (toYaml $b.workflows)
       (toYaml (dict "skills" $b.agent.skills "skillsConfigMap" $b.agent.skillsConfigMap))
@@ -88,6 +90,9 @@ spec:
             - name: BOOTSTRAP_AGENT_FILE
               value: /bootstrap/config/agent.json
             {{- include "tracecat.bootstrap.agentEnv" . | nindent 12 }}
+            - name: BOOTSTRAP_SETTINGS_FILE
+              value: /bootstrap/config/settings.json
+            {{- include "tracecat.bootstrap.settingsEnv" . | nindent 12 }}
           {{- include "tracecat.extraEnvFrom" . | nindent 10 }}
           resources:
             {{- toYaml $b.resources | nindent 12 }}

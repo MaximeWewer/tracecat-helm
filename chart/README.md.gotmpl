@@ -126,6 +126,8 @@ The old keys are rejected with a migration message rather than silently ignored.
 - **Secrets** are workspace secrets, created or updated in place, never deleted. Each key takes a literal `value` (rendered into the Job spec, so non-sensitive only) or a `secretKeyRef`.
 - **Agent providers** (`bootstrap.agent`) are the organization's custom LLM providers (OpenAI-compatible endpoints: vLLM, Ollama, a LiteLLM gateway) and its default model. Providers are matched by `name`, created or updated in place, never deleted; their models are discovered from `<baseUrl>/models`. Tracecat refuses outbound calls to private addresses: list an in-cluster or RFC1918 endpoint in `TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS` (`extraEnv`).
 - **Skills and agent presets** (`bootstrap.agent.skills`, `skillsConfigMap`, `presets`) are created in the bootstrap workspace only. A skill is a file tree with a root `SKILL.md`; it is published again when a file changes. A preset is matched by `slug`; it binds workspace skills by name, library skills (installed on the fly), registry actions and per-tool human approvals. Nothing is deleted. Providers and the default model are organization-wide; skills, presets, workflows and secrets stay in their workspace.
+- **Variables and tables** (`bootstrap.variables`, `bootstrap.tables`) belong to the bootstrap workspace. Variables are matched by name and environment; tables gain missing columns and rows are upserted on their `index` column. Nothing is deleted.
+- **Audit webhook** (`bootstrap.audit`) and **custom actions repository** (`bootstrap.registry`, git+ssh with its deploy key) are organization settings. The repository is synced on every run.
 
 ```yaml
 bootstrap:

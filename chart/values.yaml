@@ -1156,6 +1156,36 @@ bootstrap:
   # Scope: providers and the default model belong to the organization (every
   # workspace sees them); skills and presets are created in `bootstrap.workspace`
   # only, like workflows and secrets.
+  # Workspace variables (non-secret settings read by workflows as
+  # ${{ VARS.<name>.<key> }}), matched by name, created or updated.
+  #   variables:
+  #     - name: thresholds
+  #       values: {score_min: 7}
+  variables: []
+  # Lookup tables, matched by name: missing columns are added, rows are upserted
+  # on the `index` column (a unique index). Rows absent from here are kept.
+  #   tables:
+  #     - name: internal_ranges
+  #       index: cidr
+  #       columns: [{name: cidr, type: TEXT}, {name: owner, type: TEXT}]
+  #       rows: [{cidr: 192.0.2.0/24, owner: soc}]
+  tables: []
+  # Audit webhook of the organization: every audited action (workflow, secret,
+  # setting, approval...) is posted as JSON to `url`. Header values take a
+  # literal `value` or a `secretKeyRef`.
+  #   audit:
+  #     url: https://siem.example/audit
+  #     headers: [{name: Authorization, secretKeyRef: {name: tracecat-bootstrap, key: audit-auth}}]
+  #     verifySsl: true
+  audit: {}
+  # Custom actions repository of the organization (git+ssh), with the deploy
+  # key Tracecat clones it with; synced on each run unless sync: false.
+  #   registry:
+  #     repoUrl: git+ssh://git@github.com/org/actions.git
+  #     packageName: custom_actions
+  #     allowedDomains: [github.com]
+  #     sshKey: {secretKeyRef: {name: tracecat-bootstrap, key: registry-ssh-key}}
+  registry: {}
   agent:
     customProviders: []
     defaultModel: {}

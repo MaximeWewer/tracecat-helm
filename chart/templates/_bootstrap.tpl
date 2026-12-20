@@ -61,6 +61,53 @@ env var TC_BOOTSTRAP_P<i>_KEY, the spec only carries its name.
 {{- toJson $out }}
 {{- end -}}
 
+{{/*
+Variables, tables, audit webhook and custom registry. Header values and the
+registry SSH key travel in env vars (TC_BOOTSTRAP_AUDIT_H<i>, TC_BOOTSTRAP_REGISTRY_KEY).
+*/}}
+{{- define "tracecat.bootstrap.settingsSpec" -}}
+{{- $b := .Values.bootstrap }}
+{{- $out := dict "variables" ($b.variables | default list) "tables" ($b.tables | default list) }}
+{{- with $b.audit }}{{- if .url }}
+{{- $headers := list }}
+{{- range $i, $h := .headers }}
+{{- if hasKey $h "secretKeyRef" }}{{ $headers = append $headers (dict "name" $h.name "env" (printf "TC_BOOTSTRAP_AUDIT_H%d" $i)) }}
+{{- else }}{{ $headers = append $headers (dict "name" $h.name "value" ($h.value | toString)) }}{{ end }}
+{{- end }}
+{{- $audit := dict "url" .url "headers" $headers }}
+{{- with .payload }}{{ $_ := set $audit "payload" . }}{{ end }}
+{{- with .payloadAttribute }}{{ $_ := set $audit "payloadAttribute" . }}{{ end }}
+{{- if hasKey . "verifySsl" }}{{ $_ := set $audit "verifySsl" .verifySsl }}{{ end }}
+{{- $_ := set $out "audit" $audit }}
+{{- end }}{{- end }}
+{{- with $b.registry }}{{- if .repoUrl }}
+{{- $reg := dict "repoUrl" .repoUrl "sync" (ne .sync false) }}
+{{- with .packageName }}{{ $_ := set $reg "packageName" . }}{{ end }}
+{{- with .allowedDomains }}{{ $_ := set $reg "allowedDomains" . }}{{ end }}
+{{- if .sshKey }}{{ $_ := set $reg "sshKeyEnv" "TC_BOOTSTRAP_REGISTRY_KEY" }}{{ end }}
+{{- $_ := set $out "registry" $reg }}
+{{- end }}{{- end }}
+{{- toJson $out }}
+{{- end -}}
+
+{{- define "tracecat.bootstrap.settingsEnv" -}}
+{{- $b := .Values.bootstrap }}
+{{- with $b.audit }}{{- range $i, $h := .headers }}{{- if hasKey $h "secretKeyRef" }}
+- name: {{ printf "TC_BOOTSTRAP_AUDIT_H%d" $i }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ required (printf "bootstrap.audit.headers[%d].secretKeyRef.name" $i) $h.secretKeyRef.name }}
+      key: {{ required (printf "bootstrap.audit.headers[%d].secretKeyRef.key" $i) $h.secretKeyRef.key }}
+{{- end }}{{- end }}{{- end }}
+{{- with $b.registry }}{{- with .sshKey }}
+- name: TC_BOOTSTRAP_REGISTRY_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "bootstrap.registry.sshKey.secretKeyRef.name" .secretKeyRef.name }}
+      key: {{ required "bootstrap.registry.sshKey.secretKeyRef.key" .secretKeyRef.key }}
+{{- end }}{{- end }}
+{{- end -}}
+
 {{- define "tracecat.bootstrap.agentEnv" -}}
 {{- range $i, $p := .Values.bootstrap.agent.customProviders }}
 {{- with $p.apiKey }}

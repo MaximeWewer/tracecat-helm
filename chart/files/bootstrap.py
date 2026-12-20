@@ -19,6 +19,9 @@ through Tracecat's own services (no REST API, no user token needed):
   discovered from the endpoint, and nothing is ever deleted. It also lists
   workspace skills (file trees under BOOTSTRAP_SKILLS_DIR, published when their
   content changes) and agent presets (matched by slug, created or updated).
+- settings: BOOTSTRAP_SETTINGS_FILE carries workspace variables, lookup tables
+  (columns added, rows upserted on the index column), the audit webhook of the
+  organization and its custom actions repository. Nothing is ever deleted.
 
 Idempotent: a re-run with the same inputs changes nothing but the workflow
 definition version. Exits non-zero on any failure so the Job retries.
@@ -68,8 +71,18 @@ from tracecat.db.models import (
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.registry.constants import REGISTRY_GIT_SSH_KEY_SECRET_NAME
+from tracecat.registry.repositories.schemas import RegistryRepositoryCreate
+from tracecat.registry.repositories.service import RegistryReposService
+from tracecat.secrets.enums import SecretType
 from tracecat.secrets.schemas import SecretCreate, SecretKeyValue, SecretUpdate
 from tracecat.secrets.service import SecretsService
+from tracecat.settings.schemas import AuditSettingsUpdate, GitSettingsUpdate
+from tracecat.settings.service import SettingsService
+from tracecat.tables.schemas import TableColumnCreate, TableCreate
+from tracecat.tables.service import TablesService
+from tracecat.variables.schemas import VariableCreate, VariableUpdate
+from tracecat.variables.service import VariablesService
 from temporalio.service import RPCError, RPCStatusCode
 from tracecat.workflow.schedules import bridge
 from tracecat.workflow.schedules.schemas import ScheduleCreate
@@ -81,6 +94,7 @@ WORKSPACE_NAME = os.environ.get("BOOTSTRAP_WORKSPACE", "Default Workspace")
 WORKFLOWS_DIR = Path(os.environ.get("BOOTSTRAP_WORKFLOWS_DIR", "/bootstrap/workflows"))
 SECRETS_FILE = Path(os.environ.get("BOOTSTRAP_SECRETS_FILE", "/bootstrap/config/secrets.json"))
 AGENT_FILE = Path(os.environ.get("BOOTSTRAP_AGENT_FILE", "/bootstrap/config/agent.json"))
+SETTINGS_FILE = Path(os.environ.get("BOOTSTRAP_SETTINGS_FILE", "/bootstrap/config/settings.json"))
 SKILLS_DIR = Path(os.environ.get("BOOTSTRAP_SKILLS_DIR", "/bootstrap/skills"))
 # A ConfigMap key cannot hold "/": "<skill>__<path with __ for />".
 SKILL_KEY_SEP = "__"
@@ -117,6 +131,19 @@ def load_agent_spec() -> dict[str, Any]:
     if not AGENT_FILE.is_file():
         return {}
     return json.loads(AGENT_FILE.read_text())
+
+
+def load_settings_spec() -> dict[str, Any]:
+    if not SETTINGS_FILE.is_file():
+        return {}
+    return json.loads(SETTINGS_FILE.read_text())
+
+
+def env_value(name: str, what: str) -> str:
+    value = os.environ.get(name)
+    if value is None:
+        raise RuntimeError(f"{what}: env {name} is unset")
+    return value
 
 
 def load_skill_trees() -> dict[str, dict[str, bytes]]:
@@ -420,6 +447,142 @@ async def reconcile_agent(role: Role, spec: dict[str, Any]) -> None:
         log(f"agent default model: {default['model']} ({default['provider']})")
 
 
+async def reconcile_variables(role: Role, variables: list[dict[str, Any]]) -> None:
+    """Workspace variables, matched by name and environment."""
+    for v in variables:
+        name, environment = v["name"], v.get("environment") or "default"
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await set_rls_context_from_role(session, role)
+            service = VariablesService(session=session, role=role)
+            try:
+                existing = await service.get_variable_by_name(name, environment=environment)
+            except TracecatNotFoundError:
+                existing = None
+            if existing is None:
+                await service.create_variable(
+                    VariableCreate(
+                        name=name,
+                        description=v.get("description"),
+                        values=v["values"],
+                        environment=environment,
+                    )
+                )
+                log(f"variable {name} ({environment}) created")
+            elif existing.values == v["values"] and existing.description == v.get("description"):
+                log(f"variable {name} ({environment}) unchanged")
+            else:
+                await service.update_variable(
+                    existing,
+                    VariableUpdate(description=v.get("description"), values=v["values"]),
+                )
+                log(f"variable {name} ({environment}) updated")
+
+
+async def reconcile_tables(role: Role, tables: list[dict[str, Any]]) -> None:
+    """Lookup tables: created, missing columns added, rows upserted on the index column."""
+    for spec in tables:
+        name = spec["name"]
+        columns = spec.get("columns") or []
+        index = spec.get("index")
+        rows = spec.get("rows") or []
+        if rows and not index:
+            raise RuntimeError(f"table {name}: rows need an `index` column to be upserted")
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await set_rls_context_from_role(session, role)
+            service = TablesService(session=session, role=role)
+            try:
+                table = await service.get_table_by_name(name)
+            except TracecatNotFoundError:
+                table = None
+            if table is None:
+                table = await service.create_table(
+                    TableCreate(name=name, columns=[TableColumnCreate(**c) for c in columns])
+                )
+                log(f"table {name} created ({len(columns)} column(s))")
+            else:
+                have = {c.name for c in table.columns}
+                for c in columns:
+                    if c["name"] not in have:
+                        await service.create_column(table, TableColumnCreate(**c))
+                        log(f"table {name}: column {c['name']} added")
+                table = await service.get_table_by_name(name)
+            if index and index not in await service.get_index(table):
+                await service.create_unique_index(table, index)
+            for start in range(0, len(rows), 500):
+                await service.batch_insert_rows(table, rows[start : start + 500], upsert=True)
+            if rows:
+                await session.commit()
+            log(f"table {name}: {len(rows)} row(s) upserted")
+
+
+async def reconcile_audit(role: Role, audit: dict[str, Any]) -> None:
+    """Audit webhook of the organization."""
+    org_role = role.model_copy(update={"workspace_id": None})
+    headers = {
+        h["name"]: env_value(h["env"], f"audit header {h['name']}") if h.get("env") else h["value"]
+        for h in audit.get("headers") or []
+    }
+    fields: dict[str, Any] = {"audit_webhook_url": audit["url"]}
+    if headers:
+        fields["audit_webhook_custom_headers"] = headers
+    if audit.get("payload"):
+        fields["audit_webhook_custom_payload"] = audit["payload"]
+    if audit.get("payloadAttribute"):
+        fields["audit_webhook_payload_attribute"] = audit["payloadAttribute"]
+    if "verifySsl" in audit:
+        fields["audit_webhook_verify_ssl"] = bool(audit["verifySsl"])
+    async with get_async_session_bypass_rls_context_manager() as session:
+        await set_rls_context_from_role(session, org_role)
+        await SettingsService(session, role=org_role).update_audit_settings(
+            AuditSettingsUpdate(**fields)
+        )
+    log(f"audit webhook set ({len(headers)} header(s))")
+
+
+async def reconcile_registry(role: Role, registry: dict[str, Any]) -> None:
+    """Custom actions repository of the organization: settings, SSH key, repository, sync."""
+    org_role = role.model_copy(update={"workspace_id": None})
+    origin = registry["repoUrl"]
+    git: dict[str, Any] = {"git_repo_url": origin}
+    if registry.get("packageName"):
+        git["git_repo_package_name"] = registry["packageName"]
+    if registry.get("allowedDomains"):
+        git["git_allowed_domains"] = registry["allowedDomains"]
+    async with get_async_session_bypass_rls_context_manager() as session:
+        await set_rls_context_from_role(session, org_role)
+        await SettingsService(session, role=org_role).update_git_settings(GitSettingsUpdate(**git))
+        if registry.get("sshKeyEnv"):
+            key = SecretKeyValue(
+                key="PRIVATE_KEY",
+                value=env_value(registry["sshKeyEnv"], "registry SSH key"),
+            )
+            secrets = SecretsService(session=session, role=org_role)
+            try:
+                current = await secrets.get_registry_ssh_key_secret()
+            except TracecatNotFoundError:
+                current = None
+            if current is None:
+                await secrets.create_org_secret(
+                    SecretCreate(
+                        type=SecretType.SSH_KEY,
+                        name=REGISTRY_GIT_SSH_KEY_SECRET_NAME,
+                        keys=[key],
+                    )
+                )
+                log("registry SSH key created")
+            else:
+                await secrets.update_org_secret(current, SecretUpdate(keys=[key]))
+                log("registry SSH key updated")
+        repos = RegistryReposService(session, role=org_role)
+        repository = await repos.get_repository(origin)
+        if repository is None:
+            repository = await repos.create_repository(RegistryRepositoryCreate(origin=origin))
+            log(f"registry repository {origin} created")
+        if registry.get("sync", True):
+            await repos.sync_repository(repository)
+            log(f"registry repository {origin} synced")
+
+
 async def reconcile_skills(role: Role, trees: dict[str, dict[str, bytes]]) -> dict[str, Any]:
     """Workspace skills: created, or republished when a file differs. Returns name -> id."""
     ids: dict[str, Any] = {}
@@ -549,6 +712,16 @@ async def main() -> int:
     # Last: an unreachable LLM endpoint must not keep workflows from being imported.
     if agent:
         await reconcile_agent(role, agent)
+    settings = load_settings_spec()
+    # The repository first: presets and workflows may use its actions.
+    if settings.get("registry"):
+        await reconcile_registry(role, settings["registry"])
+    if settings.get("variables"):
+        await reconcile_variables(role, settings["variables"])
+    if settings.get("tables"):
+        await reconcile_tables(role, settings["tables"])
+    if settings.get("audit"):
+        await reconcile_audit(role, settings["audit"])
     trees = load_skill_trees()
     presets = agent.get("presets") or []
     if trees or presets:
