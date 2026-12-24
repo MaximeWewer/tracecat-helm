@@ -42,6 +42,7 @@ spec:
       {{- include "tracecat.podScheduling" (dict "root" . "component" "api") | nindent 6 }}
       initContainers:
         {{- include "tracecat.initWaitPostgres" . | nindent 8 }}
+        {{- include "tracecat.initWaitMigrations" . | nindent 8 }}
       containers:
         - name: api
           image: "{{ include "tracecat.backendImage" . }}"

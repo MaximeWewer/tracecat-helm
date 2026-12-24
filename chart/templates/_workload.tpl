@@ -177,3 +177,44 @@ tolerations:
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+Shared initContainer that blocks until the database schema matches the image.
+Without it, new pods serve requests against a half-migrated schema (webhooks
+answer 500). A schema newer than the image (rollback) does not block.
+Use inside an `initContainers:` list, after wait-for-postgres.
+*/}}
+{{- define "tracecat.initWaitMigrations" -}}
+- name: wait-for-migrations
+  image: "{{ include "tracecat.backendImage" . }}"
+  imagePullPolicy: {{ .Values.image.pullPolicy }}
+  {{- include "tracecat.containerSecurityContext" . | nindent 2 }}
+  command: ["/bin/sh", "-c"]
+  args:
+    - |
+      export PGSSLMODE="${TRACECAT__DB_SSLMODE:-require}"
+      while true; do
+        out="$(python3 -m alembic current 2>&1)"
+        case "$out" in
+          *"(head)"*) echo "Database schema is up to date"; exit 0 ;;
+          *"Can't locate revision"*) echo "Database schema is newer than this image, starting anyway"; exit 0 ;;
+        esac
+        echo "Waiting for the migrations Job ..."
+        echo "$out" | tail -n 1
+        sleep 5
+      done
+  env:
+    {{- include "tracecat.env.migrations" . | nindent 4 }}
+    {{- include "tracecat.env.postgres" . | nindent 4 }}
+  {{- include "tracecat.extraEnvFrom" . | nindent 2 }}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+    {{- include "tracecat.postgres.caVolumeMount" . | nindent 4 }}
+{{- end }}

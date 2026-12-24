@@ -169,7 +169,7 @@ The database migration is one-way: going back to 1.5 means restoring a backup.
 
 1. Remove `librarySkills` from `bootstrap.agent.presets` (Tracecat dropped the skills library; the chart refuses the key). Move the ones you use to `bootstrap.agent.skills`.
 2. Take a fresh backup of the application database and check it.
-3. Upgrade. Webhooks keep answering, but workflows wait while the new executors download the previous registry version from S3. Agents fail until the new pods are up.
+3. Upgrade. New pods wait for the migrations Job, so the previous ones keep answering webhooks meanwhile. Workflows are then delayed while the new executors download the previous registry version from S3. Agents fail until the new pods are up.
 4. Do not restart the API until its logs say `Promoted platform registry version` (it builds and uploads a ~500 MB artifact first). A restart before that leaves the previous registry version active, with no error. To recover, delete the inactive version (`DELETE /admin/registry/{repository_id}/versions/{version_id}`, superuser) and restart the API.
 
 To roll back: stop the api, worker, executor and agent deployments, restore the database, deploy the previous chart, then delete the Temporal schedules (`sch-<id>`) that are not in the `schedule` table. The bootstrap Job recreates schedules, so the restored database does not know the latest ones and they would run twice.

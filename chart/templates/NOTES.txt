@@ -14,7 +14,7 @@ Bootstrapping order (no manual steps needed):
   2. The migrations Job waits for Postgres, then runs `alembic upgrade head`.
   3. Temporal schema job + the post-install temporal-setup hook register the
      namespace and search attributes.
-  4. Workloads come up once their wait-for-postgres init succeeds.
+  4. Workloads come up once the database is ready and the migrations Job is done.
 
 Watch rollout:
   kubectl get pods -n {{ .Release.Namespace }} -w
