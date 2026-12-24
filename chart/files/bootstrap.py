@@ -54,7 +54,6 @@ from tracecat.agent.preset.schemas import (
 )
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.service import AgentManagementService
-from tracecat.agent.skill.library.service import SkillLibraryService
 from tracecat.agent.skill.schemas import SkillUpload, SkillUploadFile
 from tracecat.agent.skill.service import SkillService
 from tracecat.auth.types import Role
@@ -681,7 +680,6 @@ async def reconcile_presets(
                 "use_in_chat": bool(p.get("useInChat", True)),
                 "actions": p.get("actions") or [],
                 "tool_approvals": p.get("toolApprovals") or {},
-                "library_skills": p.get("librarySkills") or [],
                 "enable_thinking": bool(p.get("enableThinking", True)),
                 "enable_internet_access": bool(p.get("enableInternetAccess", False)),
             }
@@ -725,9 +723,6 @@ async def reconcile_presets(
                         skill_id = found.id
                     bindings.append(AgentPresetSkillBindingBase(skill_id=skill_id))
                 fields["skills"] = bindings
-            if fields["library_skills"]:
-                # Idempotent: a preset can only bind installed library skills.
-                await SkillLibraryService(session, role=role).batch_install(fields["library_skills"])
             service = AgentPresetService(session, role=role)
             existing = await service.get_preset_by_slug(slug)
             if existing is None:

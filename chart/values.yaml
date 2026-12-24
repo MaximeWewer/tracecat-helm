@@ -905,6 +905,8 @@ cnpg:
     # itself (datastores.*.sql.createDatabase=true), so the role needs CREATEDB.
     postInitSQL:
       - "ALTER ROLE temporal CREATEDB;"
+      # Recent CloudNativePG versions let only the superuser connect to `postgres`, where create-database starts.
+      - "GRANT CONNECT ON DATABASE postgres TO temporal;"
 
 # Redis via CloudPirates subchart. Tracecat reads REDIS_URL from a bridged secret
 # (tracecat-redis-url). Auth disabled (internal, NetworkPolicy-gated).
@@ -1159,7 +1161,6 @@ bootstrap:
   #         model: {customProvider: internal-llm, name: my-model}  # or {provider, name}
   #         instructions: ...
   #         skills: [soc-triage]            # workspace skills, by name
-  #         librarySkills: [secops-triage]  # built-in library, installed on the fly
   #         actions: [core.cases.get_case, core.cases.create_comment]
   #         toolApprovals: {core.cases.create_comment: true}  # ask a human first
   # Scope: providers and the default model belong to the organization (every

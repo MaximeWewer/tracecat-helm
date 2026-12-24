@@ -2,6 +2,7 @@
 {{- include "tracecat.validateAuthConfig" . -}}
 {{- include "tracecat.validateInfrastructure" . -}}
 {{- include "tracecat.validateMetricsMigration" . -}}
+{{- include "tracecat.validateSkillLibrary" . -}}
 {{- include "tracecat.validateMetrics" . -}}
 apiVersion: apps/v1
 kind: Deployment

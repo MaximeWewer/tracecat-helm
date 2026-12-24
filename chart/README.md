@@ -125,7 +125,7 @@ The old keys are rejected with a migration message rather than silently ignored.
 - **Workflows** use the Git sync format, keyed by id (`wf_...`). The id is kept, so a workflow exported from another instance keeps its id (and its references in other workflows). Two extensions: `status` (`online`/`offline`, the workflow toggle) and `schedules[].inputs` (schedule trigger inputs). Workflows are overwritten on each run; ones absent from values are never deleted. `schedules` absent = keep the existing ones, `[]` = remove them.
 - **Secrets** are workspace secrets, created or updated in place, never deleted. Each key takes a literal `value` (rendered into the Job spec, so non-sensitive only) or a `secretKeyRef`.
 - **Agent providers** (`bootstrap.agent`) are the organization's custom LLM providers (OpenAI-compatible endpoints: vLLM, Ollama, a LiteLLM gateway) and its default model. Providers are matched by `name`, created or updated in place, never deleted; their models are discovered from `<baseUrl>/models`. Tracecat refuses outbound calls to private addresses: list an in-cluster or RFC1918 endpoint in `TRACECAT__OUTBOUND_ALLOWED_PRIVATE_CIDRS` (`extraEnv`).
-- **Skills and agent presets** (`bootstrap.agent.skills`, `skillsConfigMap`, `presets`) are created in the bootstrap workspace only. A skill is a file tree with a root `SKILL.md`; it is published again when a file changes. A preset is matched by `slug`; it binds workspace skills by name, library skills (installed on the fly), registry actions and per-tool human approvals. Nothing is deleted. Providers and the default model are organization-wide; skills, presets, workflows and secrets stay in their workspace. `bootstrap.agent.workspaceModels` narrows the models offered in the bootstrap workspace (unset: left alone, `[]`: every organization model).
+- **Skills and agent presets** (`bootstrap.agent.skills`, `skillsConfigMap`, `presets`) are created in the bootstrap workspace only. A skill is a file tree with a root `SKILL.md`; it is published again when a file changes. A preset is matched by `slug`; it binds workspace skills by name, registry actions and per-tool human approvals. Nothing is deleted. Providers and the default model are organization-wide; skills, presets, workflows and secrets stay in their workspace. `bootstrap.agent.workspaceModels` narrows the models offered in the bootstrap workspace (unset: left alone, `[]`: every organization model).
 - **Variables and tables** (`bootstrap.variables`, `bootstrap.tables`) belong to the bootstrap workspace. Variables are matched by name and environment; tables gain missing columns and rows are upserted on their `index` column. Nothing is deleted.
 - **Audit webhook** (`bootstrap.audit`) and **custom actions repository** (`bootstrap.registry`, git+ssh with its deploy key) are organization settings. The repository is synced on every run.
 
@@ -163,6 +163,17 @@ A workflow export (YAML) maps to a document by keeping its `definition` and addi
 
 Limits: the webhook URL secret derives from the webhook row id and `signingSecret`, so it differs per instance (read it back from the UI); webhook API keys, case fields, tables, variables and registry repositories are not covered. The Job waits up to `bootstrap.waitSeconds` for the migrations and the API's first start (which creates `Default Workspace`); other workspaces must exist beforehand.
 
+## Upgrading to Tracecat 1.6
+
+The database migration is one-way: going back to 1.5 means restoring a backup.
+
+1. Remove `librarySkills` from `bootstrap.agent.presets` (Tracecat dropped the skills library; the chart refuses the key). Move the ones you use to `bootstrap.agent.skills`.
+2. Take a fresh backup of the application database and check it.
+3. Upgrade. Webhooks keep answering, but workflows wait while the new executors download the previous registry version from S3. Agents fail until the new pods are up.
+4. Do not restart the API until its logs say `Promoted platform registry version` (it builds and uploads a ~500 MB artifact first). A restart before that leaves the previous registry version active, with no error. To recover, delete the inactive version (`DELETE /admin/registry/{repository_id}/versions/{version_id}`, superuser) and restart the API.
+
+To roll back: stop the api, worker, executor and agent deployments, restore the database, deploy the previous chart, then delete the Temporal schedules (`sch-<id>`) that are not in the `schedule` table. The bootstrap Job recreates schedules, so the restored database does not know the latest ones and they would run twice.
+
 ## Test
 
 ```sh
@@ -198,9 +209,9 @@ Kubernetes: `>=1.25.0-0`
 
 | Repository | Name | Version |
 |------------|------|---------|
-| https://charts.rustfs.com | rustfs | 1.0.7 |
-| https://go.temporal.io/helm-charts | temporal | 1.9.0 |
-| oci://registry-1.docker.io/cloudpirates | redis | 0.42.6 |
+| https://charts.rustfs.com | rustfs | 1.1.0 |
+| https://go.temporal.io/helm-charts | temporal | 1.10.0 |
+| oci://registry-1.docker.io/cloudpirates | redis | 0.42.10 |
 
 ## Values
 
@@ -346,6 +357,7 @@ Kubernetes: `>=1.25.0-0`
 | cnpg.temporal.name | string | `"tracecat-pg-temporal"` |  |
 | cnpg.temporal.owner | string | `"temporal"` |  |
 | cnpg.temporal.postInitSQL[0] | string | `"ALTER ROLE temporal CREATEDB;"` |  |
+| cnpg.temporal.postInitSQL[1] | string | `"GRANT CONNECT ON DATABASE postgres TO temporal;"` |  |
 | cnpg.temporal.resources.limits.memory | string | `"1Gi"` |  |
 | cnpg.temporal.resources.requests.cpu | string | `"250m"` |  |
 | cnpg.temporal.resources.requests.memory | string | `"512Mi"` |  |

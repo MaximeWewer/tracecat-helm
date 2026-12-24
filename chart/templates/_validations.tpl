@@ -83,6 +83,17 @@ stale values.yaml silently turns metrics OFF instead of erroring.
 {{- end -}}
 
 {{/*
+Tracecat 1.6 removed the skills library: an agent would lose its skills silently.
+*/}}
+{{- define "tracecat.validateSkillLibrary" -}}
+{{- range .Values.bootstrap.agent.presets -}}
+{{- if .librarySkills -}}
+{{- fail (printf "bootstrap.agent.presets[%s].librarySkills: Tracecat 1.6 removed the skills library. Declare these skills in bootstrap.agent.skills (or skillsConfigMap), bind them with `skills`, then remove the key." .slug) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Validate metrics configuration.
 */}}
 {{- define "tracecat.validateMetrics" -}}
