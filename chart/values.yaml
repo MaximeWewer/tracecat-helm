@@ -1059,6 +1059,11 @@ podDisruptionBudget:
   minAvailable: 1
   maxUnavailable: ""
 
+# Database migrations Job.
+migrations:
+  # Under Argo CD with selfHeal, a deleted Job is created again and runs again: keep it long.
+  ttlSecondsAfterFinished: 2592000
+
 # ===========================================================================
 # As-code bootstrap: workflows and workspace secrets declared here are
 # reconciled into Tracecat by a Job (templates/bootstrap-job.yaml) running the
@@ -1199,7 +1204,8 @@ bootstrap:
   # Seconds the script waits for the database/workspace before failing.
   waitSeconds: 600
   backoffLimit: 6
-  ttlSecondsAfterFinished: 600
+  # Under Argo CD with selfHeal, a deleted Job is created again and runs again: keep it long.
+  ttlSecondsAfterFinished: 2592000
   resources:
     requests:
       cpu: 100m

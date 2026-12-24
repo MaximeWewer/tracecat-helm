@@ -265,6 +265,12 @@
         }
       }
     },
+    "migrations": {
+      "type": "object",
+      "properties": {
+        "ttlSecondsAfterFinished": { "type": "integer", "minimum": 0 }
+      }
+    },
     "bootstrap": {
       "type": "object",
       "additionalProperties": false,

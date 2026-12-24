@@ -33,9 +33,12 @@ metadata:
   labels:
     {{- include "tracecat.labels" . | nindent 4 }}
     app.kubernetes.io/component: migrations
+  annotations:
+    # A replaced Job stays until its TTL: it must not make the application OutOfSync.
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
 spec:
   backoffLimit: 10
-  ttlSecondsAfterFinished: 600
+  ttlSecondsAfterFinished: {{ int .Values.migrations.ttlSecondsAfterFinished }}
   template:
     metadata:
       labels:

@@ -267,15 +267,24 @@ Kubernetes: `>=1.25.0-0`
 | autoscaling.worker.minReplicas | int | `1` |  |
 | autoscaling.worker.queueTypes | string | `""` |  |
 | autoscaling.worker.targetQueueSize | int | `5` |  |
+| bootstrap.agent.customProviders | list | `[]` |  |
+| bootstrap.agent.defaultModel | object | `{}` |  |
+| bootstrap.agent.presets | list | `[]` |  |
+| bootstrap.agent.skills | object | `{}` |  |
+| bootstrap.agent.skillsConfigMap | string | `""` |  |
+| bootstrap.audit | object | `{}` |  |
 | bootstrap.backoffLimit | int | `6` |  |
 | bootstrap.enabled | bool | `false` |  |
 | bootstrap.existingConfigMap | string | `""` |  |
+| bootstrap.registry | object | `{}` |  |
 | bootstrap.resources.limits.memory | string | `"768Mi"` |  |
 | bootstrap.resources.requests.cpu | string | `"100m"` |  |
 | bootstrap.resources.requests.memory | string | `"384Mi"` |  |
 | bootstrap.revision | string | `""` |  |
 | bootstrap.secrets | list | `[]` |  |
-| bootstrap.ttlSecondsAfterFinished | int | `600` |  |
+| bootstrap.tables | list | `[]` |  |
+| bootstrap.ttlSecondsAfterFinished | int | `2592000` |  |
+| bootstrap.variables | list | `[]` |  |
 | bootstrap.waitSeconds | int | `600` |  |
 | bootstrap.workflows | object | `{}` |  |
 | bootstrap.workspace | string | `"Default Workspace"` |  |
@@ -458,6 +467,7 @@ Kubernetes: `>=1.25.0-0`
 | metrics.tracecat.serviceMonitor.enabled | bool | `false` |  |
 | metrics.tracecat.serviceMonitor.interval | string | `""` |  |
 | metrics.tracecat.serviceMonitor.scrapeTimeout | string | `""` |  |
+| migrations.ttlSecondsAfterFinished | int | `2592000` |  |
 | networkPolicy.allowExternalHttps | bool | `true` |  |
 | networkPolicy.enabled | bool | `true` |  |
 | networkPolicy.extraEgress | list | `[]` |  |
