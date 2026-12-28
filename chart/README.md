@@ -211,7 +211,7 @@ Kubernetes: `>=1.25.0-0`
 |------------|------|---------|
 | https://charts.rustfs.com | rustfs | 1.1.0 |
 | https://go.temporal.io/helm-charts | temporal | 1.10.0 |
-| oci://registry-1.docker.io/cloudpirates | redis | 0.42.10 |
+| oci://registry-1.docker.io/cloudpirates | redis | 0.42.11 |
 
 ## Values
 
